@@ -4,7 +4,7 @@ Arduino's AVR toolchain as WebAssembly: compiles Arduino sketches for the Uno, N
 with no server. The result is the same as the Arduino IDE's (arduino-cli's) without link-time optimisation:
 the same compiler (avr-gcc 7.3.0 with Atmel's and Arduino's patches), the same preprocessing, core and libraries.
 
-It is used by the edrys-Lite module [module-avr-compiler](https://github.com/edrys-labs/module-avr-compiler),
+It is used by the edrys-Lite module [module-station-flasher](https://github.com/edrys-labs/module-station-flasher),
 which compiles students' code at a station and flashes the board over Web Serial.
 
 ## Using it
