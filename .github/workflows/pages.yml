@@ -1,0 +1,82 @@
+# Builds the compiler from scratch, checks every test case against arduino-cli in Chromium and
+# publishes build/dist at https://<owner>.github.io/avr-gcc-wasm/v1/ (pushes to main only).
+# The wasm tools take about an hour to build; they are cached until a script that makes them changes.
+name: Build, test, publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore wasm tools
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/out-web/*.mjs
+            build/out-web/*.wasm
+          # everything that decides the tools' bytes: sources, build image, build script, native toolchain
+          key: tools-${{ hashFiles('fetch.sh', 'Dockerfile', 'build.sh', 'run.sh', 'arduino.sh', 'arduino/Dockerfile') }}
+
+      - name: Build
+        run: SKIP_TOOLS=${{ steps.tools.outputs.cache-hit == 'true' && '1' || '0' }} ./build-all.sh
+
+      # saved right after the build, so a failing test doesn't throw away an hour of toolchain build
+      - name: Save wasm tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/out-web/*.mjs
+            build/out-web/*.wasm
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Test
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          npm test
+
+      # the site holds every interface version; /v1/ is today's build/dist
+      - name: Site
+        run: |
+          mkdir -p site
+          cp -r build/dist site/v1
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}v1/
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

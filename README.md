@@ -94,6 +94,14 @@ included) and run `./build-all.sh` again.
 
 What the build had to work around (Emscripten and GCC 7, finding the libraries) is commented in the scripts.
 
+### Publishing
+
+[.github/workflows/pages.yml](.github/workflows/pages.yml) runs `build-all.sh` and `npm test` on every push and
+pull request, and on `main` publishes `build/dist` to GitHub Pages as `/v1/`. The wasm tools are cached until
+one of the scripts that make them changes (`fetch.sh`, `Dockerfile`, `build.sh`, `run.sh`, `arduino.sh`,
+`arduino/Dockerfile`); with the cache a run takes minutes, without it about an hour.
+`SKIP_TOOLS=1 ./build-all.sh` does the same locally: it keeps the tools in `build/out-web`.
+
 ## Tests
 
 `npm test` opens [web/test.html](web/test.html) in Chromium and compiles every case of

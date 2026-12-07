@@ -4,15 +4,25 @@
 #   build/dist/              compiler.js, preprocess.js, the tools (.mjs + .wasm),
 #                            sysroot.bin.gz, libs/libs.json, libs/<library>.<board>.bin.gz
 #   build/web-test/cases.json  cases for web/test.html
+# SKIP_TOOLS=1 keeps the wasm tools already in build/out-web (CI restores them from its cache)
+# and skips fetch.sh and the toolchain build.
 set -eu
 cd "$(dirname "$0")"
 TC=build/arduino/data/packages/arduino/tools/avr-gcc/7.3.0-atmel3.6.1-arduino7
 HW=build/arduino/data/packages/arduino/hardware/avr/1.8.6
 IMAGE=${ARDUINO_IMAGE:-avr-gcc-wasm-arduino}
+TOOLS="cc1 cc1plus as ld objcopy ctags"
 
-./fetch.sh
-./arduino.sh
-./run.sh all
+if [ "${SKIP_TOOLS:-}" = 1 ]; then
+  for t in $TOOLS; do
+    [ -f build/out-web/$t.mjs ] && [ -f build/out-web/$t.wasm ] || { echo "SKIP_TOOLS=1 but build/out-web/$t is missing"; exit 1; }
+  done
+  ./arduino.sh
+else
+  ./fetch.sh
+  ./arduino.sh
+  ./run.sh all
+fi
 
 # reference builds with arduino-cli: core.a, library objects, test references
 python3 libs/jobs.py build/libs-installed.json build/libjobs build/arduino test/sketches
@@ -29,7 +39,7 @@ python3 test/make-cases.py build/libref build/libjobs build/web-test/cases.json
 
 rm -rf build/dist && mkdir -p build/dist/libs
 cp web/compiler.js web/preprocess.js build/dist/
-for t in cc1 cc1plus as ld objcopy ctags; do cp build/out-web/$t.mjs build/out-web/$t.wasm build/dist/; done
+for t in $TOOLS; do cp build/out-web/$t.mjs build/out-web/$t.wasm build/dist/; done
 cp build/out-web/sysroot.bin.gz build/dist/
 cp build/out-web/libs/* build/dist/libs/
 du -sh build/dist
