@@ -1,0 +1,8 @@
+# downloaded by fetch.sh
+src/
+# everything built (build-all.sh)
+build/
+node_modules/
+# read while porting, not part of the build
+arduino-cli-ref/
+toolchain-avr-ref/

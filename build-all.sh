@@ -1,0 +1,35 @@
+#!/bin/sh
+# Everything from scratch to build/dist (what gets published), and the test cases.
+# Needs Docker, Python 3 and curl. About 30 minutes on 8 cores; later runs redo every step.
+#   build/dist/              compiler.js, preprocess.js, the tools (.mjs + .wasm),
+#                            sysroot.bin.gz, libs/libs.json, libs/<library>.<board>.bin.gz
+#   build/web-test/cases.json  cases for web/test.html
+set -eu
+cd "$(dirname "$0")"
+TC=build/arduino/data/packages/arduino/tools/avr-gcc/7.3.0-atmel3.6.1-arduino7
+HW=build/arduino/data/packages/arduino/hardware/avr/1.8.6
+IMAGE=${ARDUINO_IMAGE:-avr-gcc-wasm-arduino}
+
+./fetch.sh
+./arduino.sh
+./run.sh all
+
+# reference builds with arduino-cli: core.a, library objects, test references
+python3 libs/jobs.py build/libs-installed.json build/libjobs build/arduino test/sketches
+rm -rf build/libref && mkdir -p build/libref
+docker run --rm -u "$(id -u):$(id -g)" --entrypoint sh -v "$PWD/build/libjobs:/jobs:ro" \
+  -v "$PWD/libs/build-libs.sh:/b.sh:ro" -v "$PWD/build/libref:/out" "$IMAGE" /b.sh
+
+mkdir -p build/out-web
+python3 web/pack.py build/out-web/sysroot.bin.gz $TC $HW \
+  uno=build/libref/core_uno/core/core.a nano=build/libref/core_nano/core/core.a mega=build/libref/core_mega/core/core.a
+rm -rf build/out-web/libs
+python3 libs/harvest.py build/libref build/libs-installed.json build/arduino build/out-web/libs $TC/bin/avr-objcopy build/libjobs
+python3 test/make-cases.py build/libref build/libjobs build/web-test/cases.json
+
+rm -rf build/dist && mkdir -p build/dist/libs
+cp web/compiler.js web/preprocess.js build/dist/
+for t in cc1 cc1plus as ld objcopy ctags; do cp build/out-web/$t.mjs build/out-web/$t.wasm build/dist/; done
+cp build/out-web/sysroot.bin.gz build/dist/
+cp build/out-web/libs/* build/dist/libs/
+du -sh build/dist

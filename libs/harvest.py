@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Turns arduino-cli's verbose library builds (build-libs.sh) into browser bundles.
+
+For each library: include folders, its object files per board in arduino-cli's link order, and
+the libraries its own source files pull in (read off the discovery commands: a library whose -I
+first shows up right after a preprocessor run on file F was found because of F).
+
+Writes <out>/libs.json and <out>/<folder>.<board>.bin.gz (same format as sysroot.bin.gz):
+  /lib/<folder>/...      headers (include folders mirrored)
+  /libobj/<folder>/...   objects
+Objects are stripped of debug info (most of their size; the HEX holds no debug sections).
+Usage: harvest.py <build dir with logs> <lib list json> <local copy of /opt/arduino> <out dir> <avr-objcopy> <jobs dir>
+"""
+import collections, gzip, hashlib, json, os, re, shlex, struct, subprocess, sys, tempfile
+
+ref, listing, root, out, objcopy, jobdir = sys.argv[1:7]
+
+def stripped(path):
+    with tempfile.NamedTemporaryFile(suffix='.o') as t:
+        subprocess.run([objcopy, '--strip-debug', path, t.name], check=True)
+        return open(t.name, 'rb').read()
+os.makedirs(out, exist_ok=True)
+BOARDS = ['uno', 'nano', 'mega']
+HEADER_EXT = ('.h', '.hh', '.hpp', '.hxx', '.inc', '.ipp', '.tpp', '.def')
+SKIP_DIRS = {'examples', 'extras', 'docs', 'doc', 'test', 'tests', '.github', '.git'}
+
+libs = {e['library']['install_dir']: e['library'] for e in json.load(open(listing))['installed_libraries']}
+local = lambda p: p.replace('/opt/arduino', root, 1)
+folder = lambda d: os.path.basename(d.rstrip('/'))
+
+def parse(log):
+    lines = open(log, errors='replace').read().splitlines()
+    used = [re.match(r'Using library (.+) at version \S+ in folder: (\S+)', l) for l in lines]
+    used = [(m.group(1), m.group(2)) for m in used if m]
+    owner = lambda path: next((d for _, d in used if path.startswith(d + '/')), 'sketch')
+    disc = [shlex.split(l) for l in lines if l.endswith('-o /dev/null')]
+    incs = [[a[2:] for a in c if a.startswith('-I')] for c in disc]
+    deps = collections.defaultdict(list)
+    for k in range(len(disc) - 1):
+        # not "what was appended": a flat library's own utility/ folder stays last while its files compile
+        for new in [x for x in incs[k + 1] if x not in incs[k]]:
+            lib = owner(new + '/')
+            src = disc[k][disc[k].index('-o') - 1]
+            if lib != 'sketch' and lib not in deps[owner(src)]: deps[owner(src)].append(lib)
+    # the include folders as the sketch is compiled with them (discovery runs on library files add utility/)
+    sk = next(shlex.split(l) for l in lines if '.ino.cpp -o' in l and ' -E ' not in l)
+    final = [a[2:] for a in sk if a.startswith('-I')]
+    link = next(shlex.split(l) for l in lines if re.search(r'-o \S+\.ino\.elf', l))
+    build = os.path.dirname(link[link.index('-o') + 1])
+    objs = collections.defaultdict(list)
+    for a in link:
+        m = re.match(re.escape(build) + r'/libraries/([^/]+)/(.+\.o)$', a)
+        if m: objs[m.group(1)].append(m.group(2))
+    return used, deps, final, build, objs
+
+info = {}                 # install dir -> {name, folder, inc, deps}
+objects = {}              # (folder, board) -> [(rel, bytes)]
+for log in sorted(f for f in os.listdir(ref) if f.startswith('lib') and f.endswith('.log')):
+    b = log[:-4].rsplit('_', 1)[1]
+    text = open(f'{ref}/{log}', errors='replace').read()
+    if 'Sketch uses' not in text: print('skip (failed):', log); continue
+    used, deps, final, build, objs = parse(f'{ref}/{log}')
+    local_build = os.path.join(ref, os.path.basename(build))
+    for name, d in used:
+        f = folder(d)
+        i = info.setdefault(d, {'name': name, 'folder': f, 'inc': [], 'deps': None})
+        inc = ['/lib/' + f + p[len(d):] for p in final if p == d or p.startswith(d + '/')]
+        if not i['inc']: i['inc'] = inc
+        assert i['inc'] == inc, (name, i['inc'], inc)
+        # union over builds: a dependency already found by the sketch is not attributed to this library
+        i['deps'] = i['deps'] or []
+        i['deps'] += [x for x in (folder(y) for y in deps.get(d, [])) if x not in i['deps'] and x != i['folder']]
+        files = [(rel, stripped(f'{local_build}/libraries/{f}/{rel}')) for rel in objs.get(f, [])]
+        prev = objects.get((f, b))
+        if prev is None: objects[(f, b)] = files
+        elif [(r, hashlib.sha1(x).digest()) for r, x in prev] != [(r, hashlib.sha1(x).digest()) for r, x in files]:
+            print(f'WARNING: {name} {b}: objects differ between builds ({log})')
+
+# header -> library, as arduino-cli resolves it (headers in the library's source folder root)
+providers = collections.defaultdict(list)
+for d, l in libs.items():
+    if d not in info: continue
+    sd = local(l['source_dir'])
+    for h in os.listdir(sd):
+        if h.endswith(HEADER_EXT): providers[h].append(d)
+headers = {}
+for h, ds in providers.items():
+    if len(ds) == 1: headers[h] = info[ds[0]]['folder']; continue
+    # several candidates: take the one arduino-cli chose in the hdr job for this header
+    for log in (f for f in os.listdir(ref) if f.startswith('hdr') and f.endswith('.log')):
+        sk = open(f'{ref}/{log}', errors='replace').read()
+        job = log[:-4].rsplit('_', 1)[0]
+        if f'#include <{h}>' in open(f'{jobdir}/{job}/{job}/{job}.ino').read():
+            m = re.search(r'Using library .+ at version \S+ in folder: (\S+)', sk)
+            headers[h] = folder(m.group(1))
+    print(f'shared header {h}: {[info[d]["folder"] for d in ds]} -> {headers.get(h)}')
+
+def write_bundle(path, files):
+    index, blobs, off = {}, [], 0
+    for dst in sorted(files):
+        data = files[dst]; index[dst] = [off, len(data)]; blobs.append(data); off += len(data)
+    head = json.dumps(index, separators=(',', ':')).encode()
+    data = gzip.compress(struct.pack('<I', len(head)) + head + b''.join(blobs), 9, mtime=0)
+    open(path, 'wb').write(data)
+    return len(data)
+
+manifest = {'headers': dict(sorted(headers.items())), 'libs': {}}
+total = 0
+for d, i in sorted(info.items(), key=lambda x: x[1]['folder']):
+    f = i['folder']
+    hdrs = {}
+    for inc in i['inc']:
+        src = local(d) + inc[len('/lib/' + f):]
+        for r, dirs, names in os.walk(src):
+            dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
+            for n in names:
+                if n.endswith(HEADER_EXT):
+                    p = os.path.join(r, n)
+                    hdrs['/lib/' + f + local(p)[len(local(d)):]] = open(p, 'rb').read()
+    entry = {'name': i['name'], 'inc': i['inc'], 'deps': i['deps'] or [], 'objects': {}}
+    for b in BOARDS:
+        files = dict(hdrs)
+        objs = objects.get((f, b), [])
+        for rel, data in objs: files[f'/libobj/{f}/{rel}'] = data
+        entry['objects'][b] = [f'/libobj/{f}/{rel}' for rel, _ in objs]
+        total += write_bundle(f'{out}/{f}.{b}.bin.gz', files)
+    manifest['libs'][f] = entry
+json.dump(manifest, open(f'{out}/libs.json', 'w'), indent=1)
+print(f'{len(manifest["libs"])} libraries, {len(headers)} headers, bundles {total / 1e6:.1f} MB gzipped')

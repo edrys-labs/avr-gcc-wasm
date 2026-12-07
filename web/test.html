@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>avr-gcc wasm test</title>
+<style>body { font: 14px system-ui, sans-serif; margin: 2em } td, th { padding: 2px 10px; text-align: left } .bad { color: #b00 }</style>
+</head>
+<body>
+<h1>avr-gcc wasm: browser compile test</h1>
+<p id="status">loading…</p>
+<table><thead><tr><th>sketch</th><th>board</th><th>.ino.cpp + HEX = reference</th><th>total ms</th><th>ms per step</th></tr></thead><tbody id="rows"></tbody></table>
+<script type="module">
+const status = document.getElementById('status'), rows = document.getElementById('rows')
+const results = window.__results = { cases: [] }
+const cases = await (await fetch('../build/web-test/cases.json')).json()
+const w = new Worker('./test-worker.js', { type: 'module' })
+w.onerror = e => { status.textContent = 'worker error: ' + e.message; results.error = e.message }
+w.onmessage = ({ data: m }) => {
+  if (m.type === 'preload') { results.preloadMs = m.ms; status.textContent = `loaded tools + files in ${m.ms} ms, compiling ${cases.length} cases…` }
+  if (m.type === 'case') {
+    results.cases.push(m)
+    const tr = rows.insertRow()
+    tr.className = m.ok ? '' : 'bad'
+    const t = m.times ? JSON.stringify(m.times) : (m.error || '').slice(0, 300)
+    for (const v of [m.name, m.board, m.ok ? 'yes' : `NO (source ${m.sameSource ? 'ok' : 'differs'}, hex ${m.sameHex ? 'ok' : 'differs'})`, m.ms ?? '', t]) tr.insertCell().textContent = v
+  }
+  if (m.type === 'done') { results.done = true; status.textContent = `done: ${results.cases.filter(c => c.ok).length} of ${results.cases.length} identical (load ${results.preloadMs} ms)` }
+}
+w.postMessage(cases)
+</script>
+</body>
+</html>
