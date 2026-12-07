@@ -17,18 +17,22 @@ export class CompileError extends Error {
   constructor(log) { super('compile failed'); this.log = log }
 }
 
-let base = new URL('./', import.meta.url)
-const bundles = {}            // url -> Promise<{path: Uint8Array}>
-const tools = {}              // name -> Promise<{factory, module}>
-let libManifest = null        // Promise<libs.json>
+const base = new URL('./', import.meta.url)
+const loaded = {}             // file or tool name -> Promise of its contents
 
-export function setBase(url) { base = new URL(url, base) }
+// a failed download is not kept, so the next compile tries again
+const once = (key, load) => (loaded[key] ||= load().catch(e => { delete loaded[key]; throw e }))
+
+async function fetchOk(name) {
+  const r = await fetch(new URL(name, base))
+  if (!r.ok) throw new Error(`${name}: ${r.status}`)
+  return r
+}
 
 // file bundle: u32 index length, JSON {path: [offset, length]}, data (made by pack.py / harvest.py), gzipped.
 // Unpacked here unless the server already did (Content-Encoding: gzip): then the gzip magic is gone.
 function loadBundle(name) {
-  bundles[name] ||= fetch(new URL(name, base)).then(async r => {
-    if (!r.ok) throw new Error(`${name}: ${r.status}`)
+  return once(name, () => fetchOk(name).then(async r => {
     const raw = await r.arrayBuffer()
     const head = new Uint8Array(raw, 0, 2)
     if (head[0] !== 0x1f || head[1] !== 0x8b) return raw
@@ -39,18 +43,16 @@ function loadBundle(name) {
     const files = {}
     for (const [path, [off, len]] of Object.entries(index)) files[path] = new Uint8Array(buf, 4 + n + off, len)
     return files
-  })
-  return bundles[name]
+  }))
 }
 const loadSysroot = () => loadBundle('sysroot.bin.gz')
-const loadLibManifest = () => (libManifest ||= fetch(new URL('libs/libs.json', base)).then(r => r.json()))
+const loadLibManifest = () => once('libs/libs.json', () => fetchOk('libs/libs.json').then(r => r.json()))
 
 function loadTool(name) {
-  tools[name] ||= Promise.all([
+  return once(`${name}.wasm`, () => Promise.all([
     import(new URL(`${name}.mjs`, base).href),
-    WebAssembly.compileStreaming(fetch(new URL(`${name}.wasm`, base))),
-  ]).then(([m, module]) => ({ factory: m.default, module }))
-  return tools[name]
+    WebAssembly.compileStreaming(fetchOk(`${name}.wasm`)),
+  ]).then(([m, module]) => ({ factory: m.default, module })))
 }
 
 /** Loads everything a build needs, so the first compile is not slower than the rest. */
@@ -111,6 +113,8 @@ export async function compile(board, { files, main }) {
   if (!main || !inos.some(f => f.name === main)) throw new Error('name the main .ino file')
   const bad = files.find(f => !/\.(ino|h|hpp|cpp|c)$/.test(f.name) || f.name.includes('/'))
   if (bad) throw new CompileError(`${bad.name}: only .ino, .h, .hpp, .cpp and .c files in the sketch folder are supported`)
+  // the merged .ino files become <main>.cpp
+  if (files.some(f => f.name === `${main}.cpp`)) throw new CompileError(`${main}.cpp: rename this file, the sketch's .ino files are compiled under that name`)
 
   // the compile server builds in a folder named after the main file and shows paths as sketch/x.ino
   const dir = main.slice(0, -'.ino'.length)
@@ -143,15 +147,15 @@ export async function compile(board, { files, main }) {
   const discover = async (name, text) => {
     for (;;) {
       const a = args(), t = performance.now()
-      const r = await run('cc1plus', ['-E', '-quiet', '-CC', ...a.inc, ...a.defs, `/s/${name}`, '-o', '/s/pre.cpp',
+      const r = await run('cc1plus', ['-E', '-quiet', '-CC', ...a.inc, ...a.defs, `/s/${name}`, '-o', '/pre.cpp',
         ...a.mcu, `-mmcu=${b.arch}`, '-std=gnu++11', '-Wno-error=narrowing', '-w', '-w', '-fpermissive', '-fno-exceptions',
         '-ffunction-sections', '-fdata-sections', '-fno-threadsafe-statics', '-g', '-fworking-directory', '-Os',
         ...a.mcu, '-fno-rtti', '-fno-enforce-eh-specs', '-fno-exceptions'],
-        { ...sys, ...headers(), ...sketchDir, [`/s/${name}`]: enc(text) }, ['/s/pre.cpp'])
+        { ...sys, ...headers(), ...sketchDir, [`/s/${name}`]: enc(text) }, ['/pre.cpp'])
       times.preprocess = (times.preprocess || 0) + Math.round(performance.now() - t)
       const missing = r.code !== 0 && /fatal error: (\S+): No such file or directory/.exec(r.log)?.[1]
       const lib = missing && manifest.headers[missing]
-      if (!lib || found.includes(lib)) return { code: r.code, log: r.log, out: r.out['/s/pre.cpp'] ? dec(r.out['/s/pre.cpp']) : '' }
+      if (!lib || found.includes(lib)) return { code: r.code, log: r.log, out: r.out['/pre.cpp'] ? dec(r.out['/pre.cpp']) : '' }
       await useLib(lib)
     }
   }

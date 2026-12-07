@@ -2,7 +2,8 @@
 # Everything from scratch to build/dist (what gets published), and the test cases.
 # Needs Docker, Python 3 and curl. About 30 minutes on 8 cores; later runs redo every step.
 #   build/dist/              compiler.js, preprocess.js, the tools (.mjs + .wasm),
-#                            sysroot.bin.gz, libs/libs.json, libs/<library>.<board>.bin.gz
+#                            sysroot.bin.gz, libs/libs.json, libs/<library>.<board>.bin.gz,
+#                            LICENSE, SOURCES.txt
 #   build/web-test/cases.json  cases for web/test.html
 # SKIP_TOOLS=1 keeps the wasm tools already in build/out-web (CI restores them from its cache)
 # and skips fetch.sh and the toolchain build.
@@ -42,4 +43,12 @@ cp web/compiler.js web/preprocess.js build/dist/
 for t in $TOOLS; do cp build/out-web/$t.mjs build/out-web/$t.wasm build/dist/; done
 cp build/out-web/sysroot.bin.gz build/dist/
 cp build/out-web/libs/* build/dist/libs/
+# the published GPL/LGPL binaries and library objects say where their sources are
+cp LICENSE build/dist/
+cat > build/dist/SOURCES.txt <<EOF
+Built by https://github.com/edrys-labs/avr-gcc-wasm at commit $(git rev-parse HEAD 2>/dev/null || echo unknown).
+Sources: fetch.sh there (GCC, GMP, MPFR, MPC, binutils, Arduino's patches, ctags) and
+arduino/Dockerfile + arduino/libraries.txt (arduino:avr core, the pinned libraries).
+Licenses: see the Licenses section of that repository's README.md.
+EOF
 du -sh build/dist
