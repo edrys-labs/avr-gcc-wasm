@@ -6,7 +6,10 @@ name: Build, test, publish
 on:
   push:
     branches: [main]
+    # docs only: nothing in build/dist changes (LICENSE is published, so it still counts)
+    paths-ignore: ['**.md', '.gitignore']
   pull_request:
+    paths-ignore: ['**.md', '.gitignore']
   workflow_dispatch:
 
 permissions:
