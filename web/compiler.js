@@ -127,6 +127,8 @@ export async function compile(board, { files, main }) {
   // libraries in arduino-cli's discovery order; their headers go into every compiler run
   const found = [], libFiles = {}
   const useLib = async f => {
+    // the library's own files don't compile for this board: arduino-cli's errors from its reference build
+    if (manifest.libs[f].errors?.[board]) throw new CompileError(manifest.libs[f].errors[board].join('\n') + '\n')
     found.push(f)
     for (const [p, data] of Object.entries(await loadBundle(`libs/${f}.${board}.bin.gz`))) libFiles[p] = data
   }

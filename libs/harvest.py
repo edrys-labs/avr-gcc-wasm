@@ -41,6 +41,8 @@ def parse(log):
         for new in [x for x in incs[k + 1] if x not in incs[k]]:
             lib = owner(new + '/')
             src = disc[k][disc[k].index('-o') - 1]
+            # a library already found gets another folder (a flat library's utility/): no discovery
+            if any(owner(x + '/') == lib for x in incs[k]): continue
             if lib != 'sketch' and lib not in deps[owner(src)]: deps[owner(src)].append(lib)
     # the include folders as the sketch is compiled with them (discovery runs on library files add utility/)
     sk = next(shlex.split(l) for l in lines if '.ino.cpp -o' in l and ' -E ' not in l)
@@ -55,14 +57,22 @@ def parse(log):
 
 info = {}                 # install dir -> {name, folder, inc, deps}
 objects = {}              # (folder, board) -> [(rel, bytes)]
+errors = {}               # (folder, board) -> arduino-cli's error lines in the library's own files
+uno_dir = {}              # folder -> install dir used on the Uno
 for log in sorted(f for f in os.listdir(ref) if f.startswith('lib') and f.endswith('.log')):
     b = log[:-4].rsplit('_', 1)[1]
     text = open(f'{ref}/{log}', errors='replace').read()
-    if 'Sketch uses' not in text: print('skip (failed):', log); continue
+    if 'Sketch uses' not in text:
+        # a library that doesn't compile for this board (Adafruit Circuit Playground on the Uno)
+        for d in re.findall(r'Using library .+ at version \S+ in folder: (\S+)', text):
+            lines = [l for l in text.splitlines() if l.startswith(d + '/') and ': error: ' in l]
+            if lines: errors[(folder(d), b)] = lines
+        print('skip (failed):', log); continue
     used, deps, final, build, objs = parse(f'{ref}/{log}')
     local_build = os.path.join(ref, os.path.basename(build))
     for name, d in used:
         f = folder(d)
+        if b == 'uno': uno_dir.setdefault(f, d)
         i = info.setdefault(d, {'name': name, 'folder': f, 'inc': [], 'deps': None})
         inc = ['/lib/' + f + p[len(d):] for p in final if p == d or p.startswith(d + '/')]
         if not i['inc']: i['inc'] = inc
@@ -108,6 +118,10 @@ manifest = {'headers': dict(sorted(headers.items())), 'libs': {}}
 total = 0
 for d, i in sorted(info.items(), key=lambda x: x[1]['folder']):
     f = i['folder']
+    # shortcut: adafruit:avr's own Wire (circuitplay) has the folder name of arduino:avr's; its bundles get
+    # arduino's headers with each board's own objects, which gives arduino-cli's HEX (tests). Per-board
+    # headers in libs.json if a platform's library ever differs in its headers.
+    if uno_dir.get(f, d) != d: continue
     hdrs = {}
     for inc in i['inc']:
         src = local(d) + inc[len('/lib/' + f):]
@@ -118,6 +132,8 @@ for d, i in sorted(info.items(), key=lambda x: x[1]['folder']):
                     p = os.path.join(r, n)
                     hdrs['/lib/' + f + local(p)[len(local(d)):]] = open(p, 'rb').read()
     entry = {'name': i['name'], 'inc': i['inc'], 'deps': i['deps'] or [], 'objects': {}}
+    fails = {b: errors[(f, b)] for b in BOARDS if (f, b) in errors}
+    if fails: entry['errors'] = fails
     for b in BOARDS:
         files = dict(hdrs)
         objs = objects.get((f, b), [])
