@@ -52,7 +52,7 @@ cp LICENSE build/dist/
 cat > build/dist/SOURCES.txt <<EOF
 Built by https://github.com/edrys-labs/avr-gcc-wasm at commit $(git rev-parse HEAD 2>/dev/null || echo unknown).
 Sources: fetch.sh there (GCC, GMP, MPFR, MPC, binutils, Arduino's patches, ctags) and
-arduino/Dockerfile + arduino/libraries.txt (arduino:avr core, the pinned libraries).
+arduino/Dockerfile + arduino/libraries.txt (arduino:avr, adafruit:avr and arduino:megaavr cores, the pinned libraries).
 Licenses: see the Licenses section of that repository's README.md.
 EOF
 du -sh build/dist
