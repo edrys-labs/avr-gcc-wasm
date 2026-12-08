@@ -9,7 +9,7 @@ Format: 4-byte little-endian index length, JSON index {path: [offset, length]}, 
 gzipped when the output name ends in .gz (mtime 0, so the same input gives the same file).
 Usage: pack.py <out file> <arduino avr-gcc dir> <arduino:avr hardware dir> <adafruit:avr hardware dir> board=core.a ...
 """
-import gzip, json, os, re, struct, sys
+import gzip, json, os, re, struct, subprocess, sys, tempfile
 
 out, tc, hw, ada = sys.argv[1:5]
 cores = dict(a.split('=', 1) for a in sys.argv[5:])
@@ -58,6 +58,11 @@ def deterministic_ar(data):
 index, blobs, off = {}, [], 0
 for dst in sorted(files):
     data = open(files[dst], 'rb').read()
+    if dst.endswith(('.a', '.o')):
+        # debug info is most of libgcc.a (640 of 730 KB gzipped) and never reaches the HEX
+        with tempfile.NamedTemporaryFile(suffix=os.path.splitext(dst)[1]) as t:
+            subprocess.run([f'{tc}/bin/avr-objcopy', '-D', '--strip-debug', files[dst], t.name], check=True)
+            data = open(t.name, 'rb').read()
     if dst.endswith('.a') and dst.startswith('/core/'): data = deterministic_ar(data)
     index[dst] = [off, len(data)]; blobs.append(data); off += len(data)
 head = json.dumps(index, separators=(',', ':')).encode()
