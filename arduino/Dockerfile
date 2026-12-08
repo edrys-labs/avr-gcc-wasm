@@ -1,4 +1,5 @@
-# arduino-cli with the Arduino AVR core (and Adafruit's, for its board definitions on top of it) and the pinned libraries, as the edrys compile server's
+# arduino-cli with the Arduino AVR core (and Adafruit's, for its board definitions on top of it), the megaAVR core
+# (Uno WiFi Rev2; its own avr-gcc arduino5 is not used: libs/build-libs.sh) and the pinned libraries, as the edrys compile server's
 # worker-avr image has them. Used to prebuild the core and libraries (no LTO) and as the source of
 # the headers, avr-libc and the native tools the wasm build probes. Everything lives in /opt/arduino.
 FROM debian:bookworm-slim
@@ -24,6 +25,7 @@ COPY libraries.txt /tmp/libraries.txt
 RUN arduino-cli core update-index \
     && arduino-cli core install arduino:avr@1.8.6 \
     && arduino-cli core install adafruit:avr@1.4.15 \
+    && arduino-cli core install arduino:megaavr@1.8.8 \
     && arduino-cli lib update-index \
     && grep -v -e '^#' -e '^\s*$' /tmp/libraries.txt | tr '\n' '\0' | xargs -0 arduino-cli lib install --no-deps \
     && rm -rf /tmp/arduino-downloads /tmp/libraries.txt \

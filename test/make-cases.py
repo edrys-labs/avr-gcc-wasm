@@ -27,7 +27,7 @@ for log in sorted(glob.glob(f'{ref}/*.log')):
         case['source'] = read(f'{ref}/{build}/sketch/{folder}.ino.cpp').replace(f'"{prefix}', '"')
         case['hex'] = None if board == 'mega' else read(f'{ref}/{build}/{folder}.ino.hex')
     else:
-        case['errors'] = [l.replace(prefix, '') for l in text.splitlines() if l.startswith(prefix) and ': error: ' in l]
+        case['errors'] = [l.replace(prefix, '') for l in text.splitlines() if l.startswith(prefix) and ' error: ' in l]  # fatal error: too, as web/test-worker.js
     cases.append(case)
 os.makedirs(os.path.dirname(out), exist_ok=True)
 json.dump(cases, open(out, 'w'))

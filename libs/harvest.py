@@ -20,7 +20,7 @@ def stripped(path):
         subprocess.run([objcopy, '--strip-debug', path, t.name], check=True)
         return open(t.name, 'rb').read()
 os.makedirs(out, exist_ok=True)
-BOARDS = ['uno', 'nano', 'mega', 'circuitplay']
+BOARDS = ['uno', 'nano', 'mega', 'circuitplay', 'unowifi']
 HEADER_EXT = ('.h', '.hh', '.hpp', '.hxx', '.inc', '.ipp', '.tpp', '.def')
 SKIP_DIRS = {'examples', 'extras', 'docs', 'doc', 'test', 'tests', '.github', '.git'}
 
@@ -58,15 +58,19 @@ def parse(log):
 info = {}                 # install dir -> {name, folder, inc, deps}
 objects = {}              # (folder, board) -> [(rel, bytes)]
 errors = {}               # (folder, board) -> arduino-cli's error lines in the library's own files
+failed = []               # (job, board, log text) of library sketches that don't compile
 board_dir = {}            # (folder, board) -> install dir used (a platform may bring its own Wire, SPI, …)
+board_deps = collections.defaultdict(list)   # (folder, board) -> dependencies seen on that board (Firmata: SoftwareSerial only on AVR)
 for log in sorted(f for f in os.listdir(ref) if f.startswith('lib') and f.endswith('.log')):
     b = log[:-4].rsplit('_', 1)[1]
     text = open(f'{ref}/{log}', errors='replace').read()
     if 'Sketch uses' not in text:
-        # a library that doesn't compile for this board (Adafruit Circuit Playground on the Uno)
-        for d in re.findall(r'Using library .+ at version \S+ in folder: (\S+)', text):
-            lines = [l for l in text.splitlines() if l.startswith(d + '/') and ': error: ' in l]
-            if lines: errors[(folder(d), b)] = lines
+        # a library that doesn't compile for this board (Adafruit Circuit Playground on the Uno; on the
+        # megaAVR it fails during library detection, before arduino-cli names the libraries it uses)
+        for l in text.splitlines():
+            m = re.match(r'(/\S*/libraries/[^/]+)/\S*: error: ', l)
+            if m: errors.setdefault((folder(m.group(1)), b), []).append(l)
+        failed.append((log[:-4].rsplit('_', 1)[0], b, text))
         print('skip (failed):', log); continue
     used, deps, final, build, objs = parse(f'{ref}/{log}')
     local_build = os.path.join(ref, os.path.basename(build))
@@ -80,6 +84,8 @@ for log in sorted(f for f in os.listdir(ref) if f.startswith('lib') and f.endswi
         # union over builds: a dependency already found by the sketch is not attributed to this library
         i['deps'] = i['deps'] or []
         i['deps'] += [x for x in (folder(y) for y in deps.get(d, [])) if x not in i['deps'] and x != i['folder']]
+        bd = board_deps[(f, b)]
+        bd += [x for x in (folder(y) for y in deps.get(d, [])) if x not in bd and x != f]
         files = [(rel, stripped(f'{local_build}/libraries/{f}/{rel}')) for rel in objs.get(f, [])]
         prev = objects.get((f, b))
         if prev is None: objects[(f, b)] = files
@@ -114,6 +120,14 @@ def write_bundle(path, files):
     open(path, 'wb').write(data)
     return len(data)
 
+# a library arduino-cli doesn't even find for a board (arduino:avr's HID on the megaAVR): missing there
+missing = collections.defaultdict(list)
+for job, b, text in failed:
+    h = re.search(r'#include <(.+)>', open(f'{jobdir}/{job}/{job}/{job}.ino').read()).group(1)
+    f = headers.get(h)
+    if f and (f, b) not in errors and not any(f'in folder: {d}' in text for d in info if info[d]['folder'] == f):
+        missing[f].append(b)
+
 manifest = {'headers': dict(sorted(headers.items())), 'libs': {}}
 total = 0
 def header_files(d, f):
@@ -139,9 +153,12 @@ for f in sorted(by_folder):
     entry = {'name': i['name'], 'inc': i['inc'], 'deps': list(dict.fromkeys(deps)), 'objects': {}}
     fails = {b: errors[(f, b)] for b in BOARDS if (f, b) in errors}
     if fails: entry['errors'] = fails
+    if missing[f]: entry['missing'] = missing[f]
     for b in BOARDS:
         d = board_dir.get((f, b), main)
         if info[d]['inc'] != i['inc']: entry.setdefault('incs', {})[b] = info[d]['inc']
+        if (f, b) in board_deps and set(board_deps[(f, b)]) != set(entry['deps']):
+            entry.setdefault('boardDeps', {})[b] = [x for x in entry['deps'] if x in board_deps[(f, b)]]
         files = header_files(d, f)
         objs = objects.get((f, b), [])
         for rel, data in objs: files[f'/libobj/{f}/{rel}'] = data
