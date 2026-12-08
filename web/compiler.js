@@ -9,8 +9,11 @@ export const BOARDS = {
   uno: { mcu: 'atmega328p', arch: 'avr5', nflash: 1, data: '0x800100', variant: 'standard', define: 'ARDUINO_AVR_UNO' },
   nano: { mcu: 'atmega328p', arch: 'avr5', nflash: 1, data: '0x800100', variant: 'eightanaloginputs', define: 'ARDUINO_AVR_NANO' },
   mega: { mcu: 'atmega2560', arch: 'avr6', nflash: 4, data: '0x800200', variant: 'mega', define: 'ARDUINO_AVR_MEGA2560' },
+  // Adafruit Circuit Playground Classic (adafruit:avr:circuitplay32u4cat): 8 MHz, USB ids from its boards.txt
+  circuitplay: { mcu: 'atmega32u4', arch: 'avr5', nflash: 1, data: '0x800100', variant: 'circuitplay32u4', define: 'ARDUINO_AVR_CIRCUITPLAY',
+    fcpu: '8000000L', extra: ['-DUSB_VID=0x239A', '-DUSB_PID=0x8011', '-DUSB_MANUFACTURER="Adafruit"', '-DUSB_PRODUCT="Circuit Playground"'] },
 }
-const DEVICE_MACRO = { atmega328p: '__AVR_ATmega328P__', atmega2560: '__AVR_ATmega2560__' }
+const DEVICE_MACRO = { atmega328p: '__AVR_ATmega328P__', atmega2560: '__AVR_ATmega2560__', atmega32u4: '__AVR_ATmega32U4__' }
 const GCCLIB = '/tc/lib/gcc/avr/7.3.0'
 
 export class CompileError extends Error {
@@ -87,8 +90,8 @@ const toolArgs = (b, libInc = []) => ({
   // the native avr-gcc driver's sub-commands (avr-g++ -###) for arduino-cli's recipes, -flto removed
   inc: ['-I', '/hw/cores/arduino', '-I', `/hw/variants/${b.variant}`, ...libInc.flatMap(i => ['-I', i]),
     '-imultilib', b.arch, '-iprefix', `${GCCLIB}/`],
-  defs: [`-D${DEVICE_MACRO[b.mcu]}`, `-D__AVR_DEVICE_NAME__=${b.mcu}`, '-DF_CPU=16000000L', '-DARDUINO=10607',
-    `-D${b.define}`, '-DARDUINO_ARCH_AVR'],
+  defs: [`-D${DEVICE_MACRO[b.mcu]}`, `-D__AVR_DEVICE_NAME__=${b.mcu}`, `-DF_CPU=${b.fcpu ?? '16000000L'}`, '-DARDUINO=10607',
+    `-D${b.define}`, '-DARDUINO_ARCH_AVR', ...(b.extra ?? [])],
   mcu: [`-mn-flash=${b.nflash}`, '-mno-skip-bug'],
 })
 

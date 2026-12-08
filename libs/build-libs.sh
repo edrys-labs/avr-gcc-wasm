@@ -7,7 +7,8 @@ W='{compiler.warning_flags}'
 export HOME=/tmp
 while read name boards folder; do
   for b in $(echo $boards | tr , ' '); do
-    arduino-cli compile --clean -v -b arduino:avr:$b --build-path /out/${name}_$b \
+    case $b in circuitplay) fqbn=adafruit:avr:circuitplay32u4cat ;; *) fqbn=arduino:avr:$b ;; esac
+    arduino-cli compile --clean -v -b $fqbn --build-path /out/${name}_$b \
       --build-property "compiler.c.flags=-c -g -Os $W -std=gnu11 -ffunction-sections -fdata-sections -MMD" \
       --build-property "compiler.c.elf.flags=$W -Os -g -Wl,--gc-sections" \
       --build-property "compiler.S.flags=-c -g -x assembler-with-cpp -MMD" \

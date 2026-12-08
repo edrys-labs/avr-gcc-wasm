@@ -1,6 +1,6 @@
 # avr-gcc-wasm
 
-Arduino's AVR toolchain as WebAssembly: compiles Arduino sketches for the Uno, Nano and Mega 2560 in the browser,
+Arduino's AVR toolchain as WebAssembly: compiles Arduino sketches for the Uno, Nano, Mega 2560 and Adafruit Circuit Playground Classic in the browser,
 with no server. The result is the same as the Arduino IDE's (arduino-cli's) without link-time optimisation:
 the same compiler (avr-gcc 7.3.0 with Atmel's and Arduino's patches), the same preprocessing, core and libraries.
 
@@ -30,7 +30,7 @@ try {
 
 | | |
 |---|---|
-| Boards | `uno`, `nano` (both bootloaders: same program), `mega` |
+| Boards | `uno`, `nano` (both bootloaders: same program), `mega`, `circuitplay` (Adafruit Circuit Playground Classic, `adafruit:avr:circuitplay32u4cat` 1.4.15) |
 | Files | `.ino` (several are merged as the IDE does), `.h`, `.hpp`, `.cpp`, `.c`; no folders, no `.S` |
 | Libraries | the 40 in [arduino/libraries.txt](arduino/libraries.txt) and the core's own (EEPROM, HID, SPI, SoftwareSerial, Wire), found from the sketch's `#include` |
 | Errors | as arduino-cli prints them; files are named `<main file without .ino>/<file>`, e.g. `sketch/sketch.ino:3:1` |
@@ -82,7 +82,7 @@ The steps:
 | Script | Does |
 |--------|------|
 | [fetch.sh](fetch.sh) | downloads the sources into `src/` and checks their SHA-256: GCC 7.3.0, GMP, MPFR, MPC, Atmel's binutils 2.26, Arduino's patches ([toolchain-avr](https://github.com/arduino/toolchain-avr) 7.3.0-atmel3.6.1-arduino7) and ctags 5.8-arduino11 |
-| [arduino.sh](arduino.sh) | builds [arduino/Dockerfile](arduino/Dockerfile) (arduino-cli 1.1.1, arduino:avr 1.8.6, the pinned libraries) and copies its `/opt/arduino` to `build/arduino` |
+| [arduino.sh](arduino.sh) | builds [arduino/Dockerfile](arduino/Dockerfile) (arduino-cli 1.1.1, arduino:avr 1.8.6, adafruit:avr 1.4.15, the pinned libraries) and copies its `/opt/arduino` to `build/arduino` |
 | [run.sh](run.sh) `all` | builds `cc1`, `cc1plus`, `as`, `ld`, `objcopy` and `ctags` with Emscripten 3.1.74 ([Dockerfile](Dockerfile), [build.sh](build.sh)) |
 | [libs/jobs.py](libs/jobs.py), [libs/build-libs.sh](libs/build-libs.sh) | arduino-cli builds in the Arduino image: `core.a` per board, every library, the test sketches |
 | [web/pack.py](web/pack.py) | `sysroot.bin.gz`: headers, avr-libc, libgcc, linker scripts, `core.a` |
@@ -130,7 +130,7 @@ The published files contain software under these licenses:
 | GMP, MPFR, MPC (inside `cc1` and `cc1plus`) | LGPL-3.0 |
 | ctags 5.8-arduino11 (`ctags`) | GPL-2.0 |
 | avr-libc, libgcc (in `sysroot.bin.gz`) | BSD-style (avr-libc), GPL-3.0 with the GCC Runtime Library Exception (libgcc) |
-| Arduino AVR core 1.8.6 (in `sysroot.bin.gz`) | LGPL-2.1 |
+| Arduino AVR core 1.8.6, Adafruit's circuitplay32u4 variant (in `sysroot.bin.gz`) | LGPL-2.1 |
 | the libraries (in `libs/`) | their own licenses, as in each library's repository |
 
 The sources they are built from are the ones [fetch.sh](fetch.sh) downloads, with the build scripts in this

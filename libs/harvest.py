@@ -20,7 +20,7 @@ def stripped(path):
         subprocess.run([objcopy, '--strip-debug', path, t.name], check=True)
         return open(t.name, 'rb').read()
 os.makedirs(out, exist_ok=True)
-BOARDS = ['uno', 'nano', 'mega']
+BOARDS = ['uno', 'nano', 'mega', 'circuitplay']
 HEADER_EXT = ('.h', '.hh', '.hpp', '.hxx', '.inc', '.ipp', '.tpp', '.def')
 SKIP_DIRS = {'examples', 'extras', 'docs', 'doc', 'test', 'tests', '.github', '.git'}
 

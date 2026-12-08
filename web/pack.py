@@ -7,14 +7,14 @@ same -iprefix as natively:  /tc/... = Arduino's avr-gcc folder, /hw/... = arduin
 
 Format: 4-byte little-endian index length, JSON index {path: [offset, length]}, then data;
 gzipped when the output name ends in .gz (mtime 0, so the same input gives the same file).
-Usage: pack.py <out file> <arduino avr-gcc dir> <arduino:avr hardware dir> board=core.a ...
+Usage: pack.py <out file> <arduino avr-gcc dir> <arduino:avr hardware dir> <adafruit:avr hardware dir> board=core.a ...
 """
 import gzip, json, os, re, struct, sys
 
-out, tc, hw = sys.argv[1:4]
-cores = dict(a.split('=', 1) for a in sys.argv[4:])
-ARCH_MCU = {'avr5': 'atmega328p', 'avr6': 'atmega2560'}
-DEVICE_HEADERS = {'io.h', 'iom328p.h', 'iom2560.h', 'iomxx0_1.h'}
+out, tc, hw, ada = sys.argv[1:5]
+cores = dict(a.split('=', 1) for a in sys.argv[5:])
+ARCH_MCU = [('avr5', 'atmega328p'), ('avr5', 'atmega32u4'), ('avr6', 'atmega2560')]
+DEVICE_HEADERS = {'io.h', 'iom328p.h', 'iom32u4.h', 'iom2560.h', 'iomxx0_1.h'}
 VARIANTS = ['standard', 'eightanaloginputs', 'mega']
 
 files = {}
@@ -32,7 +32,7 @@ def avr_header(rel):
 add_tree(f'{tc}/avr/include', '/tc/avr/include', avr_header)
 add_tree(f'{tc}/lib/gcc/avr/7.3.0/include', '/tc/lib/gcc/avr/7.3.0/include')
 add_tree(f'{tc}/lib/gcc/avr/7.3.0/include-fixed', '/tc/lib/gcc/avr/7.3.0/include-fixed')
-for arch, mcu in ARCH_MCU.items():
+for arch, mcu in ARCH_MCU:
     files[f'/tc/lib/gcc/avr/7.3.0/{arch}/libgcc.a'] = f'{tc}/lib/gcc/avr/7.3.0/{arch}/libgcc.a'
     for f in ('libc.a', 'libm.a', f'lib{mcu}.a', f'crt{mcu}.o'):
         files[f'/tc/avr/lib/{arch}/{f}'] = f'{tc}/avr/lib/{arch}/{f}'
@@ -40,6 +40,7 @@ for arch, mcu in ARCH_MCU.items():
 add_tree(f'{hw}/cores/arduino', '/hw/cores/arduino', lambda rel: rel.endswith('.h'))
 for v in VARIANTS:
     add_tree(f'{hw}/variants/{v}', f'/hw/variants/{v}')
+add_tree(f'{ada}/variants/circuitplay32u4', '/hw/variants/circuitplay32u4')
 for board, path in cores.items():
     files[f'/core/{board}.a'] = path
 
