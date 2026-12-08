@@ -132,7 +132,8 @@ export async function compile(board, { files, main }) {
     found.push(f)
     for (const [p, data] of Object.entries(await loadBundle(`libs/${f}.${board}.bin.gz`))) libFiles[p] = data
   }
-  const args = () => toolArgs(b, found.flatMap(f => manifest.libs[f].inc))
+  // a library's include folders, or the ones of this board's own copy (a platform's Wire, SPI, …)
+  const args = () => toolArgs(b, found.flatMap(f => manifest.libs[f].incs?.[board] ?? manifest.libs[f].inc))
   const headers = () => Object.fromEntries(Object.entries(libFiles).filter(([p]) => p.startsWith('/lib/')))
   let log = ''
   const step = async (key, name, args, inputs, outputs) => {

@@ -58,7 +58,7 @@ def parse(log):
 info = {}                 # install dir -> {name, folder, inc, deps}
 objects = {}              # (folder, board) -> [(rel, bytes)]
 errors = {}               # (folder, board) -> arduino-cli's error lines in the library's own files
-uno_dir = {}              # folder -> install dir used on the Uno
+board_dir = {}            # (folder, board) -> install dir used (a platform may bring its own Wire, SPI, …)
 for log in sorted(f for f in os.listdir(ref) if f.startswith('lib') and f.endswith('.log')):
     b = log[:-4].rsplit('_', 1)[1]
     text = open(f'{ref}/{log}', errors='replace').read()
@@ -72,7 +72,7 @@ for log in sorted(f for f in os.listdir(ref) if f.startswith('lib') and f.endswi
     local_build = os.path.join(ref, os.path.basename(build))
     for name, d in used:
         f = folder(d)
-        if b == 'uno': uno_dir.setdefault(f, d)
+        board_dir.setdefault((f, b), d)
         i = info.setdefault(d, {'name': name, 'folder': f, 'inc': [], 'deps': None})
         inc = ['/lib/' + f + p[len(d):] for p in final if p == d or p.startswith(d + '/')]
         if not i['inc']: i['inc'] = inc
@@ -116,14 +116,9 @@ def write_bundle(path, files):
 
 manifest = {'headers': dict(sorted(headers.items())), 'libs': {}}
 total = 0
-for d, i in sorted(info.items(), key=lambda x: x[1]['folder']):
-    f = i['folder']
-    # shortcut: adafruit:avr's own Wire (circuitplay) has the folder name of arduino:avr's; its bundles get
-    # arduino's headers with each board's own objects, which gives arduino-cli's HEX (tests). Per-board
-    # headers in libs.json if a platform's library ever differs in its headers.
-    if uno_dir.get(f, d) != d: continue
+def header_files(d, f):
     hdrs = {}
-    for inc in i['inc']:
+    for inc in info[d]['inc']:
         src = local(d) + inc[len('/lib/' + f):]
         for r, dirs, names in os.walk(src):
             dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
@@ -131,11 +126,23 @@ for d, i in sorted(info.items(), key=lambda x: x[1]['folder']):
                 if n.endswith(HEADER_EXT):
                     p = os.path.join(r, n)
                     hdrs['/lib/' + f + local(p)[len(local(d)):]] = open(p, 'rb').read()
-    entry = {'name': i['name'], 'inc': i['inc'], 'deps': i['deps'] or [], 'objects': {}}
+    return hdrs
+
+by_folder = collections.defaultdict(list)
+for d, i in info.items(): by_folder[i['folder']].append(d)
+for f in sorted(by_folder):
+    # the Uno's copy is the default; a board whose platform has its own copy gets that one's headers
+    # and, in "incs", its include folders
+    main = board_dir.get((f, 'uno'), by_folder[f][0])
+    i = info[main]
+    deps = [x for d in by_folder[f] for x in (info[d]['deps'] or [])]
+    entry = {'name': i['name'], 'inc': i['inc'], 'deps': list(dict.fromkeys(deps)), 'objects': {}}
     fails = {b: errors[(f, b)] for b in BOARDS if (f, b) in errors}
     if fails: entry['errors'] = fails
     for b in BOARDS:
-        files = dict(hdrs)
+        d = board_dir.get((f, b), main)
+        if info[d]['inc'] != i['inc']: entry.setdefault('incs', {})[b] = info[d]['inc']
+        files = header_files(d, f)
         objs = objects.get((f, b), [])
         for rel, data in objs: files[f'/libobj/{f}/{rel}'] = data
         entry['objects'][b] = [f'/libobj/{f}/{rel}' for rel, _ in objs]
