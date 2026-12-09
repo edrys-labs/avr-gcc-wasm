@@ -14,7 +14,7 @@ Usage: jobs.py <arduino-cli lib list --all --format json> <out dir> <local copy 
 import json, os, shutil, sys, collections
 
 listing, out, root, tests = sys.argv[1:5]
-ALL = 'uno,nano,mega'
+ALL = 'uno,nano,mega,circuitplay,unowifi'
 libs = [e['library'] for e in json.load(open(listing))['installed_libraries']]
 
 def headers(l):

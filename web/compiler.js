@@ -9,8 +9,17 @@ export const BOARDS = {
   uno: { mcu: 'atmega328p', arch: 'avr5', nflash: 1, data: '0x800100', variant: 'standard', define: 'ARDUINO_AVR_UNO' },
   nano: { mcu: 'atmega328p', arch: 'avr5', nflash: 1, data: '0x800100', variant: 'eightanaloginputs', define: 'ARDUINO_AVR_NANO' },
   mega: { mcu: 'atmega2560', arch: 'avr6', nflash: 4, data: '0x800200', variant: 'mega', define: 'ARDUINO_AVR_MEGA2560' },
+  // Adafruit Circuit Playground Classic (adafruit:avr:circuitplay32u4cat): 8 MHz, USB ids from its boards.txt
+  circuitplay: { mcu: 'atmega32u4', arch: 'avr5', nflash: 1, data: '0x800100', variant: 'circuitplay32u4', define: 'ARDUINO_AVR_CIRCUITPLAY',
+    fcpu: '8000000L', extra: ['-DUSB_VID=0x239A', '-DUSB_PID=0x8011', '-DUSB_MANUFACTURER="Adafruit"', '-DUSB_PRODUCT="Circuit Playground"'] },
+  // Arduino UNO WiFi Rev2 (arduino:megaavr:uno2018, ATmega328 emulation on): its own core under /megaavr,
+  // the program after the 512-byte boot section
+  unowifi: { mcu: 'atmega4809', arch: 'avrxmega3', nflash: 1, data: '0x802800', variant: 'uno2018', define: 'ARDUINO_AVR_UNO_WIFI_REV2',
+    hw: '/megaavr', variantObject: true, coreInc: ['/megaavr/cores/arduino/api/deprecated'], archDefine: 'ARDUINO_ARCH_MEGAAVR', devLib: 'm4809',
+    extra: ['-DUNO_WIFI_REV2_328MODE', '-DMILLIS_USE_TIMERB3'], ld: ['--defsym=__RODATA_PM_OFFSET__=0x4000', '--section-start=.text=0x200'] },
 }
-const DEVICE_MACRO = { atmega328p: '__AVR_ATmega328P__', atmega2560: '__AVR_ATmega2560__' }
+const DEVICE_MACRO = { atmega328p: '__AVR_ATmega328P__', atmega2560: '__AVR_ATmega2560__', atmega32u4: '__AVR_ATmega32U4__',
+  atmega4809: '__AVR_ATmega4809__' }
 const GCCLIB = '/tc/lib/gcc/avr/7.3.0'
 
 export class CompileError extends Error {
@@ -85,10 +94,10 @@ async function run(name, args, files, outputs) {
 
 const toolArgs = (b, libInc = []) => ({
   // the native avr-gcc driver's sub-commands (avr-g++ -###) for arduino-cli's recipes, -flto removed
-  inc: ['-I', '/hw/cores/arduino', '-I', `/hw/variants/${b.variant}`, ...libInc.flatMap(i => ['-I', i]),
+  inc: [...[...(b.coreInc ?? []), `${b.hw ?? '/hw'}/cores/arduino`, `${b.hw ?? '/hw'}/variants/${b.variant}`, ...libInc].flatMap(i => ['-I', i]),
     '-imultilib', b.arch, '-iprefix', `${GCCLIB}/`],
-  defs: [`-D${DEVICE_MACRO[b.mcu]}`, `-D__AVR_DEVICE_NAME__=${b.mcu}`, '-DF_CPU=16000000L', '-DARDUINO=10607',
-    `-D${b.define}`, '-DARDUINO_ARCH_AVR'],
+  defs: [`-D${DEVICE_MACRO[b.mcu]}`, `-D__AVR_DEVICE_NAME__=${b.mcu}`, ...(b.devLib ? [`-D__AVR_DEV_LIB_NAME__=${b.devLib}`] : []),
+    `-DF_CPU=${b.fcpu ?? '16000000L'}`, '-DARDUINO=10607', `-D${b.define}`, `-D${b.archDefine ?? 'ARDUINO_ARCH_AVR'}`, ...(b.extra ?? [])],
   mcu: [`-mn-flash=${b.nflash}`, '-mno-skip-bug'],
 })
 
@@ -124,10 +133,13 @@ export async function compile(board, { files, main }) {
   // libraries in arduino-cli's discovery order; their headers go into every compiler run
   const found = [], libFiles = {}
   const useLib = async f => {
+    // the library's own files don't compile for this board: arduino-cli's errors from its reference build
+    if (manifest.libs[f].errors?.[board]) throw new CompileError(manifest.libs[f].errors[board].join('\n') + '\n')
     found.push(f)
     for (const [p, data] of Object.entries(await loadBundle(`libs/${f}.${board}.bin.gz`))) libFiles[p] = data
   }
-  const args = () => toolArgs(b, found.flatMap(f => manifest.libs[f].inc))
+  // a library's include folders, or the ones of this board's own copy (a platform's Wire, SPI, …)
+  const args = () => toolArgs(b, found.flatMap(f => manifest.libs[f].incs?.[board] ?? manifest.libs[f].inc))
   const headers = () => Object.fromEntries(Object.entries(libFiles).filter(([p]) => p.startsWith('/lib/')))
   let log = ''
   const step = async (key, name, args, inputs, outputs) => {
@@ -155,7 +167,8 @@ export async function compile(board, { files, main }) {
       times.preprocess = (times.preprocess || 0) + Math.round(performance.now() - t)
       const missing = r.code !== 0 && /fatal error: (\S+): No such file or directory/.exec(r.log)?.[1]
       const lib = missing && manifest.headers[missing]
-      if (!lib || found.includes(lib)) return { code: r.code, log: r.log, out: r.out['/pre.cpp'] ? dec(r.out['/pre.cpp']) : '' }
+      // a library not there for this board (another platform's HID) stays a missing header, as in arduino-cli
+      if (!lib || found.includes(lib) || manifest.libs[lib].missing?.includes(board)) return { code: r.code, log: r.log, out: r.out['/pre.cpp'] ? dec(r.out['/pre.cpp']) : '' }
       await useLib(lib)
     }
   }
@@ -178,7 +191,7 @@ export async function compile(board, { files, main }) {
   }
   // then the libraries' own sources, in the order the libraries were found (precomputed per library)
   for (let i = 0; i < found.length; i++) {
-    for (const dep of manifest.libs[found[i]].deps) if (!found.includes(dep)) await useLib(dep)
+    for (const dep of manifest.libs[found[i]].boardDeps?.[board] ?? manifest.libs[found[i]].deps) if (!found.includes(dep)) await useLib(dep)
   }
   const a = args()
 
@@ -195,13 +208,14 @@ export async function compile(board, { files, main }) {
     const as = await step('as', 'as', [`-mmcu=${b.arch}`, '-mno-skip-bug', '-o', obj, asm], { [asm]: cc.out[asm] }, [obj])
     objects[obj] = as.out[obj]
   }
-  // link order: sketch objects, each library's objects (discovery order), core
+  // link order: sketch objects, each library's objects (discovery order), the variant's object, core
   const libObjects = found.flatMap(f => manifest.libs[f].objects[board])
   const A = '/tc/avr/lib'
-  const ld = await step('ld', 'ld', [
+  // b.ld before the script: it reads __RODATA_PM_OFFSET__ with DEFINED(), which sees only earlier assignments
+  const ld = await step('ld', 'ld', [...(b.ld ?? []),
     '-T', `${A}/ldscripts/${b.arch}.xn`, `-m${b.arch}`, '-Tdata', b.data, '-o', '/s/sketch.elf',
     `${A}/${b.arch}/crt${b.mcu}.o`, `-L${GCCLIB}/${b.arch}`, `-L${A}/${b.arch}`, `-L${GCCLIB}`, `-L${A}`,
-    '--gc-sections', ...Object.keys(objects), ...libObjects, `/core/${board}.a`,
+    '--gc-sections', ...Object.keys(objects), ...libObjects, ...(b.variantObject ? [`/core/${board}.o`] : []), `/core/${board}.a`,
     '-lm', '--start-group', '-lgcc', '-lm', '-lc', `-l${b.mcu}`, '--end-group',
   ], { ...sys, ...libFiles, ...objects }, ['/s/sketch.elf'])
   const oc = await step('objcopy', 'objcopy', ['-O', 'ihex', '-R', '.eeprom', '/s/sketch.elf', '/s/sketch.hex'],
